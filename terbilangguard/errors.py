@@ -30,7 +30,7 @@ def guard_input(text):
             "input longer than %d characters" % MAX_INPUT_LENGTH)
     for i, ch in enumerate(text):
         if ch in _ZERO_WIDTH or (ord(ch) < 32 and ch not in "\t") \
-                or ord(ch) == 127:
+                or 127 <= ord(ch) <= 159 or ord(ch) in (0x2028, 0x2029):
             raise ParseError(
                 "BAD_CHARACTER",
                 "control or zero-width character U+%04X" % ord(ch), i)

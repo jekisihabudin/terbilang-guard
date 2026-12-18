@@ -66,16 +66,23 @@ def main(argv=None):
     parser.add_argument("--batch", action="store_true",
                         help="read stdin, one amount per line, "
                              "one JSON result per line")
-    args = parser.parse_intermixed_args(argv)
+    # An amount may itself start with '-' (e.g. words "-satu"): that is
+    # a parse error (exit 3), not a usage error. Extract known flags,
+    # then shield a hyphen-led amount behind '--'.
+    argv = list(sys.argv[1:] if argv is None else argv)
+    flags = [a for a in argv if a in ("--json", "--batch")]
+    rest = [a for a in argv if a not in ("--json", "--batch")]
+    if len(rest) >= 2 and rest[1].startswith("-") \
+            and rest[1] not in ("-h", "--help"):
+        rest = rest[:1] + ["--"] + rest[1:]
+    args = parser.parse_args(flags + rest)
 
     if args.batch:
         if args.amount is not None:
             parser.error("--batch reads amounts from stdin")
         worst = EXIT_OK
         for line in sys.stdin:
-            line = line.rstrip("\n")
-            if not line.strip():
-                continue
+            line = line.rstrip("\r\n")
             result, code = _run_one(args.mode, line)
             print(json.dumps(result, ensure_ascii=False))
             if code == EXIT_PARSE:

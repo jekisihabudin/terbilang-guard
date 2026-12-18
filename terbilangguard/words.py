@@ -4,6 +4,8 @@ Grammar locked in SPEC.md: scales strictly descending, standard se-
 forms only (seratus/seribu/sebelas/sepuluh), sejuta and friends are
 unknown words, ambiguity is an error.
 """
+import re
+
 from .errors import MAX_RUPIAH, ParseError, guard_input
 
 UNITS = {"satu": 1, "dua": 2, "tiga": 3, "empat": 4, "lima": 5,
@@ -177,14 +179,16 @@ def parse_words(text, require_rupiah=False):
             raise ParseError("BAD_CHARACTER",
                              "unexpected character %r" % ch, i)
     if text.strip().startswith("-") or text.strip().endswith("-") \
-            or "--" in text:
+            or "--" in text or " - " in text:
         raise ParseError("BAD_CHARACTER", "misplaced hyphen")
     words = text.replace("-", " ").lower().split()
     for word in words:
         if word not in VOCAB:
+            found = re.search(r"(?<![a-z])" + re.escape(word)
+                              + r"(?![a-z])", text.lower())
             raise ParseError("UNKNOWN_WORD",
                              "unknown word %r" % word,
-                             text.lower().find(word))
+                             found.start() if found else None)
     if words.count("rupiah") > 1:
         raise ParseError("BAD_GRAMMAR", "'rupiah' appears more than once")
     if words.count("sen") > 1:
@@ -200,6 +204,10 @@ def parse_words(text, require_rupiah=False):
                     "BAD_GRAMMAR",
                     "only a sen amount may follow 'rupiah'")
             sen = _parse_sen_part(rest[:-1])
+        if rupiah_words == ["nol"] and rest:
+            raise ParseError(
+                "BAD_GRAMMAR",
+                "sen-only amounts are written without 'nol rupiah'")
         if not rupiah_words:
             raise ParseError("BAD_GRAMMAR",
                              "missing amount before 'rupiah'")
@@ -219,6 +227,10 @@ def parse_words(text, require_rupiah=False):
         if "sen" in words:
             raise ParseError("BAD_GRAMMAR", "'sen' must end the amount")
         rupiah = _parse_rupiah_part(_Tokens(" ".join(words)))
+        if require_rupiah and rupiah == 0:
+            raise ParseError(
+                "BAD_GRAMMAR",
+                "'rupiah' suffix is required in check mode")
         if require_rupiah and rupiah > 0:
             raise ParseError(
                 "BAD_GRAMMAR",

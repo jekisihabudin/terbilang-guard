@@ -131,3 +131,50 @@ class TestCli(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestCheckerRegressions(unittest.TestCase):
+    """Bugs found by the independent checker agent, 19 Dec 2026."""
+
+    def test_whitespace_only_digits_part_is_bad_shape_not_crash(self):
+        for line in (" (seribu rupiah)", "\t(seribu rupiah)",
+                     "\u00a0(seribu rupiah)"):
+            with self.subTest(line=line):
+                with self.assertRaises(ParseError) as ctx:
+                    check_line(line)
+                self.assertEqual(ctx.exception.code, "BAD_SHAPE")
+
+    def test_batch_accepts_crlf_line_endings(self):
+        code, out = TestCli().run_cli(
+            ["check", "--batch"],
+            stdin="Rp1.000 (seribu rupiah)\r\n"
+                  "Rp2.000 (dua ribu rupiah)\r\n")
+        self.assertEqual(code, 0)
+        self.assertEqual(len(out.strip().splitlines()), 2)
+
+    def test_batch_blank_line_still_emits_one_json(self):
+        code, out = TestCli().run_cli(
+            ["check", "--batch"],
+            stdin="Rp1.000 (seribu rupiah)\n\n")
+        self.assertEqual(len(out.strip().splitlines()), 2)
+        self.assertEqual(code, 3)
+
+    def test_nol_rupiah_with_sen_rejected(self):
+        with self.assertRaises(ParseError):
+            parse_words("nol rupiah lima puluh sen")
+
+    def test_nol_without_rupiah_rejected_in_check_mode(self):
+        with self.assertRaises(ParseError):
+            check_line("Rp0 (nol)")
+
+    def test_hyphen_led_amount_is_parse_error_not_usage(self):
+        code, _ = TestCli().run_cli(["words", "-satu"])
+        self.assertEqual(code, 3)
+
+    def test_standalone_hyphen_rejected(self):
+        with self.assertRaises(ParseError):
+            parse_words("satu - juta")
+
+    def test_c1_control_rejected(self):
+        with self.assertRaises(ParseError):
+            check_line("\u0085Rp1.000 (seribu rupiah)")
