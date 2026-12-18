@@ -7,7 +7,7 @@ import re
 
 from .errors import MAX_RUPIAH, ParseError, guard_input
 
-_PREFIX = re.compile(r"^[Rr][Pp](\.)?( |$)")
+_PREFIX = re.compile(r"^[Rr][Pp](\.)?(?=[0-9 ]|$) ?")
 
 
 def parse_digits(text):
