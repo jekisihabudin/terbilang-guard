@@ -1,0 +1,5 @@
+Rp1.500.000,00 (satu juta lima ratus ribu rupiah)
+Rp0,50 (lima puluh sen)
+Rp1.500.000,00 (satu juta empat ratus ribu rupiah)
+Rp1,500.00 (seribu lima ratus rupiah)
+Rp999.999 (sembilan ratus sembilan puluh sembilan ribu sembilan ratus sembilan puluh sembilan rupiah)

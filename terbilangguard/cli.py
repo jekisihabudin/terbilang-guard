@@ -66,7 +66,7 @@ def main(argv=None):
     parser.add_argument("--batch", action="store_true",
                         help="read stdin, one amount per line, "
                              "one JSON result per line")
-    args = parser.parse_args(argv)
+    args = parser.parse_intermixed_args(argv)
 
     if args.batch:
         if args.amount is not None:

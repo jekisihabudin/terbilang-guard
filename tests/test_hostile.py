@@ -1,0 +1,133 @@
+"""Hostile input: wrong input fails loudly, never with a stack trace."""
+import io
+import json
+import random
+import unittest
+from contextlib import redirect_stdout
+
+from terbilangguard import ParseError, check_line, parse_digits, parse_words
+from terbilangguard.cli import main
+
+HOSTILE = [
+    "", " ", "\x00", "\x1b[31mRp1.000", "Rp1.000\u200b(seribu rupiah)",
+    "💰1.000 (seribu rupiah)", "Rp١.٠٠٠ (seribu rupiah)",
+    "Rp1.000 (seribu rupiah))", "((Rp1.000 (seribu rupiah)",
+    "Rp" + "9" * 600, "satu " * 300, "Rp1.000 (" + "satu " * 200 + ")",
+    "Rp1.000 (SERIBU RUPIAH)extra", "\tRp1.000\t(seribu rupiah)\t",
+    "Rp1.000 (seribu\u00a0rupiah)", "Rp\u00a01.000 (seribu rupiah)",
+]
+
+
+class TestHostile(unittest.TestCase):
+    def test_hostile_inputs_never_crash(self):
+        for text in HOSTILE:
+            for fn in (check_line, parse_digits, parse_words):
+                with self.subTest(text=text[:30], fn=fn.__name__):
+                    try:
+                        fn(text)
+                    except ParseError:
+                        pass  # named failure is the correct outcome
+
+    def test_nbsp_is_normalised_not_rejected(self):
+        result = check_line("Rp1.000 (seribu\u00a0rupiah)")
+        self.assertEqual(result["status"], "MATCH")
+
+    def test_cli_never_prints_traceback(self):
+        for text in HOSTILE:
+            out = io.StringIO()
+            with redirect_stdout(out):
+                code = main(["check", text])
+            self.assertIn(code, (0, 2, 3))
+            self.assertNotIn("Traceback", out.getvalue())
+
+
+class TestFuzz(unittest.TestCase):
+    def test_seeded_mutations_always_named_result(self):
+        rng = random.Random(20261219)
+        seeds = [
+            "Rp1.500.000,00 (satu juta lima ratus ribu rupiah)",
+            "Rp0,50 (lima puluh sen)",
+            "Rp999.999 (sembilan ratus sembilan puluh sembilan ribu "
+            "sembilan ratus sembilan puluh sembilan rupiah)",
+        ]
+        alphabet = "0123456789.,()-Rp satujiklmben"
+        for _ in range(3000):
+            text = list(rng.choice(seeds))
+            for _ in range(rng.randint(1, 4)):
+                op = rng.random()
+                if not text:
+                    break
+                i = rng.randrange(len(text))
+                if op < 0.4:
+                    text[i] = rng.choice(alphabet)
+                elif op < 0.7:
+                    text.insert(i, rng.choice(alphabet))
+                else:
+                    del text[i]
+            try:
+                result = check_line("".join(text))
+                self.assertIn(result["status"], ("MATCH", "MISMATCH"))
+                self.assertEqual(
+                    result["difference_sen"],
+                    result["digits_sen"] - result["words_sen"])
+            except ParseError as exc:
+                self.assertTrue(exc.code)
+                self.assertTrue(exc.message)
+
+    def test_round_trip_against_independent_table(self):
+        # Independent table: digit string -> words, written by hand.
+        table = [
+            ("Rp0,00", "nol rupiah"), ("Rp11,00", "sebelas rupiah"),
+            ("Rp101,00", "seratus satu rupiah"),
+            ("Rp1.001,00", "seribu satu rupiah"),
+            ("Rp12.345,67", "dua belas ribu tiga ratus empat puluh "
+                            "lima rupiah enam puluh tujuh sen"),
+            ("Rp1.000.000,00", "satu juta rupiah"),
+        ]
+        for digits, words in table:
+            with self.subTest(digits=digits):
+                result = check_line("%s (%s)" % (digits, words))
+                self.assertEqual(result["status"], "MATCH")
+
+
+class TestCli(unittest.TestCase):
+    def run_cli(self, argv, stdin=""):
+        out = io.StringIO()
+        import sys
+        old = sys.stdin
+        sys.stdin = io.StringIO(stdin)
+        try:
+            with redirect_stdout(out):
+                code = main(argv)
+        finally:
+            sys.stdin = old
+        return code, out.getvalue()
+
+    def test_exit_codes(self):
+        self.assertEqual(self.run_cli(
+            ["check", "Rp1.000 (seribu rupiah)"])[0], 0)
+        self.assertEqual(self.run_cli(
+            ["check", "Rp2.000 (seribu rupiah)"])[0], 2)
+        self.assertEqual(self.run_cli(["digits", "1,500.00"])[0], 3)
+        with self.assertRaises(SystemExit) as ctx:
+            self.run_cli(["check"])
+        self.assertEqual(ctx.exception.code, 64)
+
+    def test_json_output(self):
+        code, out = self.run_cli(
+            ["check", "--json", "Rp1.000 (seribu rupiah)"])
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out)["status"], "MATCH")
+
+    def test_batch_one_json_per_line(self):
+        code, out = self.run_cli(
+            ["check", "--batch"],
+            stdin="Rp1.000 (seribu rupiah)\nRp2.000 (seribu rupiah)\n")
+        lines = [json.loads(x) for x in out.strip().splitlines()]
+        self.assertEqual([x["status"] for x in lines],
+                         ["MATCH", "MISMATCH"])
+        self.assertEqual(code, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
