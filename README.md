@@ -33,6 +33,13 @@ python3 -m terbilangguard check --batch < examples.txt   # one JSON per line
 ```
 
 Exit codes: `0` match/ok, `2` mismatch, `3` parse error, `64` usage error.
+An amount that itself looks like a flag goes after `--`
+(`python3 -m terbilangguard words -- --json` → parse error, exit 3);
+an unknown `--flag` is a usage error, never silently treated as an amount.
+
+Demo video: https://youtu.be/iGoefLD29JA (recorded 19 Dec at 30 tests;
+the suite has since grown with checker-agent regression tests — the
+one command above always runs the current suite).
 
 ## Test it (one command)
 
@@ -58,9 +65,12 @@ The decisions that matter:
 - **Scales strictly descend** `triliun > miliar > juta > ribu`, each at
   most once; repeats and ascending scales are named errors.
 - **Hostile input fails loudly.** 500-character cap before parsing,
-  control/zero-width characters rejected, NBSP normalised, cap just
-  under 1 kuadriliun (`999.999.999.999.999,99`), overflow is an error,
-  never wraparound. No input produces a stack trace.
+  control/zero-width/bidi and non-ASCII-space characters rejected in
+  every mode, NBSP normalised, cap just under 1 kuadriliun
+  (`999.999.999.999.999,99`), overflow is an error, never wraparound.
+  Batch stdin is decoded UTF-8 strictly per line, so binary input is a
+  named error under any locale. No input produces a stack trace, and
+  error positions are exact indices into the original input.
 - **Whole line or nothing.** Check mode requires exactly
   `<digits> (<words>)`; surrounding receipt text is a parse error.
 - **Out of scope, stated plainly:** other currencies, English words,
@@ -68,8 +78,10 @@ The decisions that matter:
 
 ## Claims → tests
 
-Every claim above is proven by a named test; untested claims are a
-Precision losing condition, so there are none.
+Behavioural claims above are proven by named tests (the table below);
+untested claims are a Precision losing condition. Process claims
+(spec-before-code, AI use) are proven by the commit history and the
+disclosure below, not by tests.
 
 | Claim | Test |
 |---|---|
@@ -87,6 +99,11 @@ Precision losing condition, so there are none.
 | 3,000 seeded mutations always named result | `test_seeded_mutations_always_named_result` |
 | Round-trip vs hand-written table | `test_round_trip_against_independent_table` |
 | Exit codes 0/2/3/64, JSON, batch | `tests/test_hostile.py::TestCli` |
+| Flag-shaped amount after `--`, unknown flag = usage | `test_flag_shaped_amount_after_separator_is_parse_error`, `test_unknown_flag_and_extra_amount_are_usage_errors` |
+| Error positions exact (spaces, sen part, check mode) | `test_error_positions_are_exact` |
+| Hyphen only between two letters | `test_hyphen_only_between_two_letters` |
+| Unicode space rejected in every mode | `test_unicode_space_rejected_in_every_mode` |
+| Binary batch stdin / broken pipe: no traceback | `test_batch_binary_stdin_never_tracebacks`, `test_broken_pipe_never_tracebacks` |
 
 ## Layout
 

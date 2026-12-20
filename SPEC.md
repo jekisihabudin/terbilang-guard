@@ -24,6 +24,13 @@ MATCH, MISMATCH (both values + difference), or a named PARSE ERROR.
 - Exit codes: 0 ok/match, 2 mismatch, 3 parse error, 64 usage error.
   Batch: 0 if every line ok/match, else 2 if any mismatch and no parse
   error, else 3. No stack trace on any input, ever.
+- CLI arguments: `--json`/`--batch` are flags before `--`; everything
+  after the first `--` is positional, so a flag-shaped amount is passed
+  as `words -- --json` and fails as a parse error, never swallowed.
+  An unknown `--flag` is a usage error. Batch stdin is decoded UTF-8
+  strictly per line (binary input = BAD_CHARACTER under any locale),
+  over-long lines are drained in bounded chunks, and exactly one line
+  ending (LF or CRLF) is stripped per line.
 
 ## Digit grammar (Indonesian format)
 
@@ -37,8 +44,8 @@ MATCH, MISMATCH (both values + difference), or a named PARSE ERROR.
   never silently reinterpreted.
 - No sign, no exponent, no leading zeros except the value zero itself
   (`0`, `0,50` ok; `00`, `01.000` errors), no internal spaces.
-- NBSP is normalised to a space; zero-width and control characters are
-  rejected. Input longer than 500 characters is rejected before parsing.
+- NBSP is normalised to a space; zero-width, control, bidi-control and
+  every other Unicode space are rejected, in every mode alike. Input longer than 500 characters is rejected before parsing.
 - Cap: max `999.999.999.999.999,99` (just under 1 kuadriliun). Above is
   OVERFLOW, never wraparound.
 
@@ -63,8 +70,11 @@ MATCH, MISMATCH (both values + difference), or a named PARSE ERROR.
   Sen value is 1–99; `nol sen` and `seratus sen` are errors.
 - `,-` on the digit side means exactly ,00, so sen words against `,-`
   are a MISMATCH (values differ), not a parse error.
-- Case-insensitive; hyphens treated as spaces; repeated whitespace
-  collapsed. Unknown word = UNKNOWN_WORD naming the word and position.
+- Case-insensitive; a hyphen joins two words only when it sits exactly
+  between two letters (`satu-juta` ok; `satu - juta`, `satu -juta`,
+  `satu--juta` are misplaced-hyphen errors); repeated whitespace
+  collapsed. Unknown word = UNKNOWN_WORD naming the word and its exact
+  position; all error positions are indices into the original input.
 - Same cap and length limit as digits.
 
 ## Check mode shape

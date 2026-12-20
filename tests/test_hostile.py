@@ -178,3 +178,90 @@ class TestCheckerRegressions(unittest.TestCase):
     def test_c1_control_rejected(self):
         with self.assertRaises(ParseError):
             check_line("\u0085Rp1.000 (seribu rupiah)")
+
+
+class TestCheckerRegressions20Dec(unittest.TestCase):
+    """Bugs found by two independent checker agents, 20 Dec 2026."""
+
+    def test_flag_shaped_amount_after_separator_is_parse_error(self):
+        for amount in ("--json", "--batch", "--", "-h", "--unknown"):
+            with self.subTest(amount=amount):
+                code, _ = TestCli().run_cli(["words", "--", amount])
+                self.assertEqual(code, 3)
+
+    def test_unknown_flag_and_extra_amount_are_usage_errors(self):
+        for argv in (["check", "--unknown"],
+                     ["check", "Rp1.000 (seribu rupiah)", "--unknown"],
+                     ["check", "a", "b"], ["words", "--json"]):
+            with self.subTest(argv=argv):
+                with self.assertRaises(SystemExit) as ctx:
+                    TestCli().run_cli(argv)
+                self.assertEqual(ctx.exception.code, 64)
+
+    def test_error_positions_are_exact(self):
+        cases = [
+            (parse_words, "satu rupiah dua puluh puluh sen", 22),
+            (parse_words, "satu  juta  dua  juta", 17),
+            (parse_words, "  satu ratus", 2),
+            (check_line, "Rp1.000 (seribu rupiah dua puluh puluh sen)", 33),
+        ]
+        for fn, text, position in cases:
+            with self.subTest(text=text):
+                with self.assertRaises(ParseError) as ctx:
+                    fn(text)
+                self.assertEqual(ctx.exception.position, position)
+
+    def test_hyphen_only_between_two_letters(self):
+        self.assertEqual(parse_words("satu-juta"), 100_000_000)
+        for text in ("satu - juta", "satu -juta", "satu- juta",
+                     "satu--juta", "-satu", "satu-"):
+            with self.subTest(text=text):
+                with self.assertRaises(ParseError):
+                    parse_words(text)
+
+    def test_unicode_space_rejected_in_every_mode(self):
+        for fn, text in ((check_line, "\u2003Rp1.000 (seribu rupiah)"),
+                         (parse_digits, "\u20031.000"),
+                         (parse_words, "satu\u2003juta")):
+            with self.subTest(fn=fn.__name__):
+                with self.assertRaises(ParseError) as ctx:
+                    fn(text)
+                self.assertEqual(ctx.exception.code, "BAD_CHARACTER")
+
+    def test_batch_stray_cr_and_mixed_exit_code(self):
+        code, out = TestCli().run_cli(
+            ["check", "--batch"],
+            stdin="Rp1.000 (seribu rupiah)\r\r\n")
+        self.assertEqual(code, 3)
+        self.assertEqual(json.loads(out)["error_code"], "BAD_CHARACTER")
+        code, out = TestCli().run_cli(
+            ["check", "--batch"],
+            stdin="Rp2.000 (seribu rupiah)\nnot an amount\n")
+        self.assertEqual(code, 3)  # parse error beats mismatch
+        self.assertEqual(len(out.strip().splitlines()), 2)
+
+    def test_batch_binary_stdin_never_tracebacks(self):
+        import os
+        import subprocess
+        import sys
+        env = dict(os.environ, PYTHONIOENCODING="utf-8:strict")
+        proc = subprocess.run(
+            [sys.executable, "-m", "terbilangguard", "check", "--batch"],
+            input=b"\xff\xfe bad\nRp1.000 (seribu rupiah)\n",
+            capture_output=True, env=env)
+        self.assertEqual(proc.returncode, 3)
+        self.assertNotIn(b"Traceback", proc.stderr)
+        lines = [json.loads(x) for x in proc.stdout.splitlines()]
+        self.assertEqual(lines[0]["error_code"], "BAD_CHARACTER")
+        self.assertEqual(lines[1]["status"], "MATCH")
+
+    def test_broken_pipe_never_tracebacks(self):
+        import subprocess
+        import sys
+        proc = subprocess.run(
+            "set -o pipefail; %s -m terbilangguard check --batch "
+            "< examples.txt | head -c 0" % sys.executable,
+            shell=True, executable="/bin/bash", capture_output=True)
+        self.assertEqual(proc.returncode, 0)
+        self.assertNotIn(b"BrokenPipe", proc.stderr)
+        self.assertNotIn(b"Traceback", proc.stderr)

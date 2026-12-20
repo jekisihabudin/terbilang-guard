@@ -18,16 +18,13 @@ VOCAB = set(UNITS) | set(SCALES) | {
 
 
 class _Tokens:
-    def __init__(self, text):
-        cleaned = text.replace("-", " ").lower()
-        self.words = cleaned.split()
-        self.positions = []
-        cursor = 0
-        lowered = text.lower()
-        for word in self.words:
-            idx = lowered.find(word, cursor)
-            self.positions.append(idx if idx >= 0 else cursor)
-            cursor = (idx if idx >= 0 else cursor) + len(word)
+    """(word, position) pairs sliced from the original text, so error
+    positions stay exact through extra spaces, hyphens and the
+    rupiah/sen split (never rebuilt from a normalised string)."""
+
+    def __init__(self, pairs):
+        self.words = [w for w, _ in pairs]
+        self.positions = [pos for _, pos in pairs]
         self.i = 0
 
     def peek(self):
@@ -155,18 +152,21 @@ def _parse_rupiah_part(tok):
     return total
 
 
-def _parse_sen_part(words):
-    if not words:
-        raise ParseError("BAD_SEN", "missing sen amount before 'sen'")
-    if words == ["nol"]:
-        raise ParseError("BAD_SEN", "'nol sen' is not a sen amount")
-    tok = _Tokens(" ".join(words))
+def _parse_sen_part(pairs, sen_position=None):
+    if not pairs:
+        raise ParseError("BAD_SEN", "missing sen amount before 'sen'",
+                         sen_position)
+    if [w for w, _ in pairs] == ["nol"]:
+        raise ParseError("BAD_SEN", "'nol sen' is not a sen amount",
+                         pairs[0][1])
+    tok = _Tokens(pairs)
     value = _parse_group(tok)
     if tok.peek() is not None:
         raise tok.error("BAD_GRAMMAR",
                         "unexpected word %r in sen amount" % (tok.peek(),))
     if value > 99:
-        raise ParseError("BAD_SEN", "sen amount must be 1-99")
+        raise ParseError("BAD_SEN", "sen amount must be 1-99",
+                         pairs[0][1])
     return value
 
 
@@ -178,61 +178,68 @@ def parse_words(text, require_rupiah=False):
         if not (ch.isalpha() or ch in " \t-"):
             raise ParseError("BAD_CHARACTER",
                              "unexpected character %r" % ch, i)
-    if text.strip().startswith("-") or text.strip().endswith("-") \
-            or "--" in text or " - " in text:
-        raise ParseError("BAD_CHARACTER", "misplaced hyphen")
-    words = text.replace("-", " ").lower().split()
-    for word in words:
+    # A hyphen is only a word joiner: exactly between two letters.
+    # "satu-juta" ok; "satu - juta", "satu -juta", "satu- juta",
+    # "satu--juta", "-satu", "satu-" are all misplaced, alike.
+    for i, ch in enumerate(text):
+        if ch == "-" and not (0 < i < len(text) - 1
+                              and text[i - 1].isalpha()
+                              and text[i + 1].isalpha()):
+            raise ParseError("BAD_CHARACTER", "misplaced hyphen", i)
+    pairs = [(m.group().lower(), m.start())
+             for m in re.finditer(r"[^ \t-]+", text)]
+    words = [w for w, _ in pairs]
+    for word, pos in pairs:
         if word not in VOCAB:
-            found = re.search(r"(?<![a-z])" + re.escape(word)
-                              + r"(?![a-z])", text.lower())
             raise ParseError("UNKNOWN_WORD",
-                             "unknown word %r" % word,
-                             found.start() if found else None)
-    if words.count("rupiah") > 1:
-        raise ParseError("BAD_GRAMMAR", "'rupiah' appears more than once")
-    if words.count("sen") > 1:
-        raise ParseError("BAD_GRAMMAR", "'sen' appears more than once")
+                             "unknown word %r" % word, pos)
+    for marker in ("rupiah", "sen"):
+        if words.count(marker) > 1:
+            second = [pos for w, pos in pairs if w == marker][1]
+            raise ParseError("BAD_GRAMMAR",
+                             "%r appears more than once" % marker, second)
 
     sen = 0
     if "rupiah" in words:
         idx = words.index("rupiah")
-        rupiah_words, rest = words[:idx], words[idx + 1:]
+        rupiah_pairs, rest = pairs[:idx], pairs[idx + 1:]
         if rest:
-            if rest[-1] != "sen":
+            if rest[-1][0] != "sen":
                 raise ParseError(
                     "BAD_GRAMMAR",
-                    "only a sen amount may follow 'rupiah'")
-            sen = _parse_sen_part(rest[:-1])
-        if rupiah_words == ["nol"] and rest:
+                    "only a sen amount may follow 'rupiah'", rest[0][1])
+            sen = _parse_sen_part(rest[:-1], rest[-1][1])
+        if [w for w, _ in rupiah_pairs] == ["nol"] and rest:
             raise ParseError(
                 "BAD_GRAMMAR",
-                "sen-only amounts are written without 'nol rupiah'")
-        if not rupiah_words:
+                "sen-only amounts are written without 'nol rupiah'",
+                rupiah_pairs[0][1])
+        if not rupiah_pairs:
             raise ParseError("BAD_GRAMMAR",
-                             "missing amount before 'rupiah'")
-        rupiah = _parse_rupiah_part(_Tokens(" ".join(rupiah_words)))
+                             "missing amount before 'rupiah'",
+                             pairs[idx][1])
+        rupiah = _parse_rupiah_part(_Tokens(rupiah_pairs))
     elif words[-1] == "sen":
-        sen_words = words[:-1]
-        if not sen_words:
-            raise ParseError("BAD_GRAMMAR", "missing amount before 'sen'")
-        if any(w in SCALES or w == "seribu" for w in sen_words):
-            raise ParseError(
-                "BAD_GRAMMAR",
-                "sen amount needs 'rupiah' before it when the rupiah "
-                "part is non-zero")
-        sen = _parse_sen_part(sen_words)
+        sen_pairs = pairs[:-1]
+        if not sen_pairs:
+            raise ParseError("BAD_GRAMMAR", "missing amount before 'sen'",
+                             pairs[-1][1])
+        for word, pos in sen_pairs:
+            if word in SCALES or word == "seribu":
+                raise ParseError(
+                    "BAD_GRAMMAR",
+                    "sen amount needs 'rupiah' before it when the rupiah "
+                    "part is non-zero", pos)
+        sen = _parse_sen_part(sen_pairs, pairs[-1][1])
         rupiah = 0
     else:
         if "sen" in words:
-            raise ParseError("BAD_GRAMMAR", "'sen' must end the amount")
-        rupiah = _parse_rupiah_part(_Tokens(" ".join(words)))
-        if require_rupiah and rupiah == 0:
+            raise ParseError("BAD_GRAMMAR", "'sen' must end the amount",
+                             pairs[words.index("sen")][1])
+        rupiah = _parse_rupiah_part(_Tokens(pairs))
+        if require_rupiah:
             raise ParseError(
                 "BAD_GRAMMAR",
-                "'rupiah' suffix is required in check mode")
-        if require_rupiah and rupiah > 0:
-            raise ParseError(
-                "BAD_GRAMMAR",
-                "'rupiah' suffix is required in check mode")
+                "'rupiah' suffix is required in check mode",
+                pairs[-1][1] + len(pairs[-1][0]))
     return rupiah * 100 + sen
